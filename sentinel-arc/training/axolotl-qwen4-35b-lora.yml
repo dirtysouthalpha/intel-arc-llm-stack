@@ -1,0 +1,83 @@
+# Axolotl config for sentinel-arc-35b-v1 - LoRA on Qwen4-35B-A3B.
+# Pivot decided by Brandon 2026-12-06: Qwen4-35B-A3B replaces Qwen3.8-27B
+# as the Sentinel-Arc base (newer/stronger; already serving on NUKE).
+# Companion to train-qwen3.8-27b-lora.md (launch mechanics unchanged).
+#
+# Base facts (verified 2026-12-06 via HF model card + HF launch post):
+# - Qwen/Qwen4-35B-A3B: MoE, 35B total / 3B active per token, plus 20B
+#   n-gram embedding + 2B MTP (~56.8B params on disk), Apache 2.0,
+#   1M native context, vision encoder, hybrid Gated DeltaNet + sparse
+#   attention layers. Released 2026-12-04. BF16 weights ~114 GB.
+# - NUKE already serves an Uncensored Q4_K_M GGUF of this model on the
+#   Strix iGPU lane (:18186) with llama.cpp b12418.
+#
+# TRAINING IMPLICATIONS vs the dense 27B config:
+# - BF16 base (114 GB) does not fit an 80 GB H100: QLoRA 4-bit base is
+#   REQUIRED (load_in_4bit: true). Download is ~114 GB BF16 (or use the
+#   FP8 repo Qwen/Qwen4-35B-A3B-FP8, ~57 GB, if Axolotl accepts it);
+#   pod workspace disk must hold it — check before launch.
+# - Only 3B params are active per token, so training steps are fast;
+#   download + load will dominate wall-clock. Estimate 2-4 pod-hours,
+#   $6-12 at $2.91/hr, still well under the $60 cap.
+# - MoE LoRA: target attention + expert linears. Module names for the
+#   Gated DeltaNet layers may differ from dense Qwen; VERIFY at launch
+#   by printing model module names. If Axolotl/transformers lacks Qwen4
+#   support in the installed versions, fall back to Unsloth (day-0
+#   Qwen4 support per HF launch post) and record the change.
+base_model: Qwen/Qwen4-35B-A3B
+model_type: AutoModelForCausalLM
+tokenizer_type: AutoTokenizer
+
+load_in_8bit: false
+load_in_4bit: true
+strict: false
+
+datasets:
+  - path: sentinel-arc/data/train.jsonl
+    type: completion
+    # JSONL rows: instruction / input / output. Same dataset as the 27B
+    # plan (1,000 examples); unchanged by the pivot.
+
+dataset_prepared_path: null
+val_set_size: 0.0
+output_dir: ./outputs/sentinel-arc-35b-v1
+
+sequence_len: 4096
+max_seq_len: 4096
+sample_packing: true
+eval_sample_packing: false
+pad_to_sequence_len: true
+
+adapter: lora
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+# VERIFY at launch: print named modules; add DeltaNet/MoE linear names
+# (e.g. in_proj/out_proj variants, expert gate/up/down) if the names
+# above miss layers. Keep the router frozen (standard MoE LoRA practice).
+
+num_epochs: 3
+micro_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 0.0001
+lr_scheduler: cosine
+warmup_ratio: 0.03
+optimizer: adamw_torch_fused
+bf16: true
+tf32: true
+gradient_checkpointing: true
+
+save_steps: 125
+save_total_limit: 3
+logging_steps: 10
+
+special_tokens:
+  pad_token: <|endoftext|>

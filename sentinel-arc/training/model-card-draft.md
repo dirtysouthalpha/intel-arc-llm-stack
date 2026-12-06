@@ -1,4 +1,4 @@
-# Model Card (draft) — sentinel-arc-27b-v1
+# Model Card (draft) — sentinel-arc-35b-v1
 
 > **Draft.** Fill in the bracketed fields after the training run and
 > the held-out eval. Do not publish this card with unmeasured numbers.
@@ -7,14 +7,14 @@
 
 | Field | Value |
 |---|---|
-| Model name | sentinel-arc-27b-v1 |
-| Base model | Qwen3.8-27B (open-weight, Apache-2.0) — exact Hugging Face repo id: [to be recorded at launch] |
-| Fine-tuning method | LoRA, rank 32, 3 epochs, 4k context (see `train-qwen3.8-27b-lora.md` and `axolotl-qwen3.8-27b-lora.yml`) |
+| Model name | sentinel-arc-35b-v1 |
+| Base model | Qwen/Qwen4-35B-A3B (MoE 35B total / 3B active + 20B n-gram + 2B MTP, Apache-2.0, released 2026-12-04). Base pivoted from Qwen3.8-27B on 2026-12-06 (Brandon) |
+| Fine-tuning method | QLoRA (4-bit/FP8 frozen base), rank 32, 3 epochs, 4k context (see `axolotl-qwen4-35b-lora.yml`); adapter merged into the BF16 base for export |
 | Training data | `sentinel-arc/data/train.jsonl` — 1,000 examples (400 coding / 300 automation-networking / 200 reasoning / 100 masking-safety), built programmatically from public repo content; no real secrets, PII, credentials, hostnames, or health data |
 | Eval data | `sentinel-arc/eval/eval.jsonl` — 120 held-out tasks (48 automation / 36 coding / 24 reasoning / 12 masking); **never trained on** |
 | Licence | Apache-2.0 (base model licence; the LoRA adapter and this card follow the base licence) |
-| Intended hardware | Intel Arc Pro B60 24 GB, Windows, llama.cpp (Vulkan/SYCL) via llama-swap :9090 + LiteLLM gateway :4000 |
-| Quantisation (deployed) | GGUF Q4_K_M (~17–18 GB) — see `export-and-deploy.md` |
+| Intended hardware | Intel Arc Pro B60 24 GB (NUKE llama-server lane, Vulkan); MoE experts may offload via --n-cpu-moe if VRAM is tight |
+| Quantisation (deployed) | GGUF Q4_K_M (~20–21 GB + n-gram table) — see `export-and-deploy.md` |
 | Version | v1 (first LoRA run) |
 | Training cost | [to be recorded: provider, GPU, hours, total $ — cap $60 for the first run] |
 | Training date | [to be recorded] |
@@ -34,8 +34,9 @@ and masking PII/secrets before text leaves the trusted side
 - **Not a general-purpose replacement for the base model.** It is
   tuned for Sentinel/Arc-stack tasks; performance outside that domain
   was not measured and should not be assumed.
-- **No Qwen4.** Qwen4-Max is API-only; there is no open small Qwen4.
-  This model is built on the latest open Qwen available (Qwen3.8-27B).
+- **MoE behaviour.** Only 3B parameters are active per token; the
+  LoRA trains attention/expert linears with the router frozen. Eval
+  gates below are measured, not assumed from the base model's cards.
 - **Knowledge is frozen at the base model's cutoff** plus the training
   data's grounding (repo content as read 2026-11-17). It does not know
   later repo changes, driver versions, or prices — re-check those live.
@@ -54,7 +55,7 @@ and masking PII/secrets before text leaves the trusted side
 
 ## Eval results (to be filled after the run)
 
-| Metric | Stock Qwen3.8-27B (baseline) | sentinel-arc-27b-v1 | Delta |
+| Metric | Stock Qwen4-35B-A3B (baseline) | sentinel-arc-35b-v1 | Delta |
 |---|---|---|---|
 | Overall task success (120 tasks) | [ ] | [ ] | [ ] |
 | Automation (48) | [ ] | [ ] | [ ] |

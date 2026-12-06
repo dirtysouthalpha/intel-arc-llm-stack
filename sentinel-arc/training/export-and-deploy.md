@@ -1,4 +1,4 @@
-# Export and deploy sentinel-arc-27b-v1
+# Export and deploy sentinel-arc-35b-v1
 
 Status: **not started.** This is the plan for after the training run
 and the held-out eval pass. Do not deploy a model that has not passed
@@ -11,8 +11,9 @@ adapter), merge the adapter into the base model. With Axolotl:
 
 ```bash
 # From the training checkout, after the run finishes:
-accelerate launch -m axolotl.cli.merge_lora sentinel-arc/training/axolotl-qwen3.8-27b-lora.yml
-# Output: a merged model directory (record the actual path, e.g. ./outputs/sentinel-arc-27b-v1/merged)
+accelerate launch -m axolotl.cli.merge_lora sentinel-arc/training/axolotl-qwen4-35b-lora.yml
+# Output: a merged model directory (record the actual path, e.g. ./outputs/sentinel-arc-35b-v1/merged)
+# NOTE: training used a 4-bit/FP8 frozen base; merge the adapter into the BF16 base (Qwen/Qwen4-35B-A3B), not the quantized weights.
 ```
 
 Keep the adapter checkpoints as well — the merged model is the
@@ -23,25 +24,26 @@ underperforms, try the earlier epoch checkpoints before retraining).
 ## 2. Export to GGUF Q4_K_M
 
 Convert the merged model to GGUF with llama.cpp's converter, then
-quantise to Q4_K_M (the quantisation the B60 stack uses for 27B
-models; Q4 ~17–18 GB, fits the 24 GB card with KV headroom):
+quantise to Q4_K_M (Q4 ~20–21 GB plus the n-gram table llama.cpp
+reads from disk; on the 24 GB B60 use --n-cpu-moe to offload experts
+if KV headroom is tight):
 
 ```bash
 # From a llama.cpp checkout (mainline — the same source as the Vulkan binary):
-python3 convert_hf_to_gguf.py /path/to/merged-sentinel-arc-27b-v1 \
-  --outfile sentinel-arc-27b-v1-f16.gguf --outtype f16
-llama-quantize sentinel-arc-27b-v1-f16.gguf sentinel-arc-27b-v1-Q4_K_M.gguf Q4_K_M
-ls -lh sentinel-arc-27b-v1-Q4_K_M.gguf   # expect ~17-18 GB; record the exact size
+python3 convert_hf_to_gguf.py /path/to/merged-sentinel-arc-35b-v1 \
+  --outfile sentinel-arc-35b-v1-f16.gguf --outtype f16
+llama-quantize sentinel-arc-35b-v1-f16.gguf sentinel-arc-35b-v1-Q4_K_M.gguf Q4_K_M
+ls -lh sentinel-arc-35b-v1-Q4_K_M.gguf   # expect ~20-21 GB; record the exact size
 ```
 
 Verify the file loads before deploying it anywhere:
 
 ```bash
-llama-cli -m sentinel-arc-27b-v1-Q4_K_M.gguf -p "Hello" -n 32
+llama-cli -m sentinel-arc-35b-v1-Q4_K_M.gguf -p "Hello" -n 32
 # Expect coherent text and no load errors. Do not skip this check.
 ```
 
-## 3. Deploy on the B60 (llama-swap / LiteLLM / TokenRonin)
+## 3. Deploy on the B60 (NUKE llama-server lane)
 
 > **Do not edit `llama-swap/models.yaml` or `gateway/config.yaml` in
 > this Phase A PR.** Another worker owns those files in Phase B.
@@ -50,7 +52,7 @@ llama-cli -m sentinel-arc-27b-v1-Q4_K_M.gguf -p "Hello" -n 32
 > done now.
 
 1. Copy the GGUF to the models directory (the path used by the
-   existing entries, e.g. `V:\AI\models\sentinel-arc-27b-v1-Q4_K_M.gguf`).
+   existing entries, e.g. `V:\AI\models\sentinel-arc-35b-v1-Q4_K_M.gguf`).
 2. Add a llama-swap entry (Phase B, in `llama-swap/models.yaml`),
    following the existing pattern — IPEX SYCL `llama-server.exe`,
    `-ngl 999`, f16 KV, no flash-attn, no KV-quant, small `-ub` at
@@ -59,7 +61,7 @@ llama-cli -m sentinel-arc-27b-v1-Q4_K_M.gguf -p "Hello" -n 32
    "sentinel-arc-27b":
      cmd: >
        V:\AI\llama-cpp\llama-server.exe
-       -m V:\AI\models\sentinel-arc-27b-v1-Q4_K_M.gguf
+       -m V:\AI\models\sentinel-arc-35b-v1-Q4_K_M.gguf
        -ngl 999 --host 127.0.0.1 --port ${PORT}
        -c 32768 -ub 64 -b 256 -np 1 --no-mmap
      ttl: 1800
@@ -98,7 +100,7 @@ decoding settings, same harness:
 
 | Arm | Model (gateway alias) | Purpose |
 |---|---|---|
-| A (control) | Stock Qwen3.8-27B Q4_K_M | Baseline task success, coding, tok/s |
+| A (control) | Stock Qwen4-35B-A3B Q4_K_M | Baseline task success, coding, tok/s |
 | B (candidate) | `sentinel-arc` (this model) | Same metrics, same tasks |
 
 - Score per `../eval/README.md` (masking leak = automatic fail).
